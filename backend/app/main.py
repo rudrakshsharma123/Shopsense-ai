@@ -3,11 +3,12 @@ import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from app.api.v1 import health
+from app.api.v1 import admin, auth, catalog, health, shop
 from app.core.config import Settings, get_settings
 from app.core.database import create_client
 
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.mongo = create_client(settings.mongodb_uri)
+        app.state.db = app.state.mongo[settings.mongodb_db_name]
         yield
         await app.state.mongo.close()
 
@@ -32,8 +34,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "Idempotency-Key"],
     )
     app.include_router(health.router, prefix="/api/v1")
+    app.include_router(catalog.router, prefix="/api/v1")
+    app.state.settings = settings
+
+    @app.middleware("http")
+    async def check_origin(request: Request, call_next):
+        """CSRF defence: state-changing requests must come from a trusted origin."""
+        origin = request.headers.get("origin")
+        own = f"{request.url.scheme}://{request.url.netloc}"
+        trusted = [*settings.cors_origin_list, own]
+        if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin not in trusted:
+            return JSONResponse({"detail": "Untrusted origin"}, status_code=403)
+        return await call_next(request)
+
+    for module in (auth, shop, admin):
+        app.include_router(module.router, prefix="/api/v1")
     return app

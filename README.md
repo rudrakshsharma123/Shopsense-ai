@@ -1,6 +1,8 @@
 # ShopSense AI
 
-Phase 1: scaffolding. Store features are not built yet.
+Phase 3: accounts and commerce. Checkout needs Atlas or a MongoDB replica set.
+
+Make an admin: `cd backend && python -m scripts.make_admin you@example.com`
 
 Needs Python 3.11+, Node 22.12+, and MongoDB (Docker or Atlas).
 
@@ -34,6 +36,12 @@ API docs: http://localhost:8000/docs
     npm run dev
 
 Open http://localhost:5173
+
+## Demo data
+
+    cd backend && python -m scripts.seed_products
+
+Tests need MongoDB running.
 
 ## Checks
 

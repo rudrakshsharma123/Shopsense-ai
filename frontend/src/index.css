@@ -3,3 +3,6 @@
 body {
   @apply bg-slate-100 text-slate-900 antialiased;
 }
+input:not([type='checkbox']) {
+  @apply rounded-md border border-slate-300 bg-white px-3 py-2;
+}
