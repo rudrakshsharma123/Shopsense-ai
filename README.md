@@ -1,6 +1,6 @@
 # ShopSense AI
 
-Phase 3: accounts and commerce. Checkout needs Atlas or a MongoDB replica set.
+Phase 4: AI assistant. Set `GEMINI_API_KEY` in `.env`. Manual test: `docs/gemini-manual-test.md`.
 
 Make an admin: `cd backend && python -m scripts.make_admin you@example.com`
 

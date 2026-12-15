@@ -9,6 +9,7 @@ export function Layout() {
         </Link>
         <p className="text-sm text-slate-600">Demo store. All products are fictional.</p>
         <nav className="mt-2 flex gap-4 underline">
+          <Link to="/assistant">Ask the assistant</Link>
           <Link to="/cart">Cart and wishlist</Link>
           <Link to="/orders">Orders</Link>
           <Link to="/account">Account</Link>

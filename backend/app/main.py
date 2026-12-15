@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from app.api.v1 import admin, auth, catalog, health, shop
+from app.api.v1 import admin, assistant, auth, catalog, health, shop
 from app.core.config import Settings, get_settings
 from app.core.database import create_client
 
@@ -51,6 +51,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return JSONResponse({"detail": "Untrusted origin"}, status_code=403)
         return await call_next(request)
 
-    for module in (auth, shop, admin):
+    for module in (auth, shop, admin, assistant):
         app.include_router(module.router, prefix="/api/v1")
     return app
