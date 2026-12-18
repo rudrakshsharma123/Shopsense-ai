@@ -31,6 +31,43 @@ CATALOG = {
 }  # fmt: skip
 
 
+REVIEWS = {
+    "demo-novira-slate-14": [
+        (5, "Fast and light for everyday work."),
+        (4, "Great keyboard, battery is decent."),
+        (2, "Fan gets noisy under load."),
+        (3, "Screen is fine but not very bright."),
+    ],
+    "demo-sonara-hush": [
+        (5, "Noise cancelling works well on my commute."),
+        (4, "Comfortable for long sessions, battery lasts days."),
+        (2, "Ear cups feel warm after an hour."),
+        (4, "Sound is clear; the app is basic."),
+    ],
+    "demo-orbit-one": [(4, "Good battery for the price."), (3, "Camera is average.")],
+}  # fictional demo reviews
+
+
+def seed_reviews(db) -> None:
+    for product_id, rows in REVIEWS.items():
+        for n, (rating, text) in enumerate(rows):
+            db.reviews.replace_one(
+                {"_id": f"rev-{product_id}-{n}"},
+                {
+                    "product_id": product_id,
+                    "rating": rating,
+                    "text": text,
+                    "author": "Demo reviewer",
+                    "is_demo": True,
+                    "created_at": datetime(2026, 2, 1, tzinfo=UTC) + timedelta(days=n),
+                },
+                upsert=True,
+            )
+        db.products.update_one(
+            {"_id": product_id}, {"$set": {"rating": round(sum(r for r, _ in rows) / len(rows), 1)}}
+        )
+
+
 def seed(db) -> int:
     start = datetime(2026, 1, 1, tzinfo=UTC)
     count = 0
@@ -63,8 +100,10 @@ def seed(db) -> int:
                 upsert=True,
             )
             count += 1
+    seed_reviews(db)
     for keys in (["category", "price_minor"], ["brand"], ["price_minor"], ["created_at"]):
         db.products.create_index([(k, 1) for k in keys])
+    db.reviews.create_index("product_id")
     db.sessions.create_index("expires_at", expireAfterSeconds=0)
     db.orders.create_index([("user_id", 1), ("created_at", -1)])
     return count

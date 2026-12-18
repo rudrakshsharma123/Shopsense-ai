@@ -52,3 +52,28 @@ def rank(products: list[Doc], intent: Intent) -> tuple[list[Doc], list[Doc]]:
         return (product["stock_quantity"] == 0, *first, *specs, price, product["_id"])
 
     return sorted(matches, key=key), unverified
+
+
+def score(p: Doc, prefs: dict, max_price_minor: int | None) -> tuple[int, list[str]]:
+    """Fixed point rules. Every point is listed in the reasons, so the order is explainable."""
+    points, why = 0, []
+
+    def add(n: int, reason: str) -> None:
+        nonlocal points
+        points += n
+        why.append(f"+{n} {reason}")
+
+    if p["category"] in prefs["categories"]:
+        add(2, f"you saved or bought {p['category']}")
+    if p["brand"] in prefs["brands"]:
+        add(1, f"a brand you chose before ({p['brand']})")
+    median = prefs["median_price"]
+    if max_price_minor is not None:
+        add(2, "within your budget")
+    elif median and 0.5 * median <= p["price_minor"] <= 1.5 * median:
+        add(1, "close to what you usually spend")
+    if p["rating"] is not None and p["rating"] >= 4:
+        add(1, "rated 4 or higher")
+    if p["stock_quantity"] > 0:
+        add(1, "in stock")
+    return points, why

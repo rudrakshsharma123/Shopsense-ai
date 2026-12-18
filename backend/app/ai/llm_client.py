@@ -12,6 +12,15 @@ T = TypeVar("T", bound=BaseModel)
 logger = logging.getLogger(__name__)
 
 
+def plain_schema(node):
+    """Drops the OpenAPI-only 'discriminator' keyword that Gemini's schema parser may reject."""
+    if isinstance(node, dict):
+        return {k: plain_schema(v) for k, v in node.items() if k != "discriminator"}
+    if isinstance(node, list):
+        return [plain_schema(v) for v in node]
+    return node
+
+
 class LLMError(Exception):
     pass
 

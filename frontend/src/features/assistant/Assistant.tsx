@@ -6,7 +6,94 @@ import type { Product } from '../../types/catalog'
 import { Notice, price, stock } from '../products/parts'
 
 type Recommendation = { product: Product; reasons: string[]; tradeoffs: string[] }
-type Message = { role: string; text: string; recommendations?: Recommendation[] }
+type Comparison = {
+  products: Product[]
+  rows: { spec: string; values: (string | number | boolean | null)[]; differs: boolean }[]
+  notes: string[]
+}
+type Reviews = {
+  product: Product
+  count: number
+  average: number | null
+  note: string | null
+  themes: { label: string; sentiment: string; review_ids: string[] }[]
+  reviews: { id: string; rating: number; text: string }[]
+}
+type Message = {
+  role: string
+  text: string
+  recommendations?: Recommendation[]
+  comparison?: Comparison | null
+  reviews?: Reviews | null
+}
+const cell = (v: string | number | boolean | null) =>
+  v === null ? 'not specified' : v === true ? 'yes' : v === false ? 'no' : v
+
+function CompareTable({ data }: { data: Comparison }) {
+  return (
+    <div className="mt-2 overflow-x-auto rounded-lg bg-white p-3">
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr>
+            <th scope="col">Spec</th>
+            {data.products.map((p) => (
+              <th scope="col" key={p.id}>
+                {p.name} <span className="font-normal">{price(p)}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.rows.map((r) => (
+            <tr key={r.spec} className={r.differs ? 'bg-amber-50' : ''}>
+              <th scope="row">{r.spec.replaceAll('_', ' ')}</th>
+              {r.values.map((v, i) => (
+                <td key={i}>{cell(v)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {data.notes.map((n) => (
+        <p key={n} className="mt-2 text-sm">
+          {n}
+        </p>
+      ))}
+      <p className="text-xs text-slate-500">Highlighted rows differ. Demo products.</p>
+    </div>
+  )
+}
+
+function ReviewBox({ data }: { data: Reviews }) {
+  const text = (ids: string[]) =>
+    data.reviews
+      .filter((r) => ids.includes(r.id))
+      .map((r) => `“${r.text}”`)
+      .join(' ')
+  return (
+    <div className="mt-2 rounded-lg bg-white p-3 text-sm">
+      <p className="font-semibold">
+        {data.product.name}: {data.count} demo review(s)
+        {data.average !== null && `, average ${data.average}/5`}
+      </p>
+      {data.note && <p>{data.note}</p>}
+      {data.themes.map((t) => (
+        <p key={t.label} className="mt-1">
+          <b>
+            {t.sentiment === 'positive' ? 'Positive' : 'Complaint'}: {t.label}
+          </b>{' '}
+          ({t.review_ids.length} review(s)) {text(t.review_ids)}
+        </p>
+      ))}
+      {data.note?.includes('unavailable') &&
+        data.reviews.map((r) => (
+          <p key={r.id}>
+            {r.rating}/5 “{r.text}”
+          </p>
+        ))}
+    </div>
+  )
+}
 type History = { conversation_id: string | null; messages: Message[] }
 
 function Bubble({ message }: { message: Message }) {
@@ -18,6 +105,8 @@ function Bubble({ message }: { message: Message }) {
       >
         {message.text}
       </p>
+      {message.comparison && <CompareTable data={message.comparison} />}
+      {message.reviews && <ReviewBox data={message.reviews} />}
       <div className="mt-2 grid gap-3 sm:grid-cols-2">
         {message.recommendations?.map(({ product, reasons, tradeoffs }) => (
           <Link key={product.id} to={`/products/${product.id}`} className="rounded-lg bg-white p-4">
@@ -41,7 +130,7 @@ function Chat({ history }: { history: History }) {
   const [text, setText] = useState('')
   const chat = useMutation({
     mutationFn: (message: string) =>
-      send<{ conversation_id: string; reply: string; recommendations: Recommendation[] }>(
+      send<{ conversation_id: string; reply: string } & Omit<Message, 'role' | 'text'>>(
         'POST',
         '/ai/chat',
         { message, conversation_id: id },
@@ -51,7 +140,7 @@ function Chat({ history }: { history: History }) {
       setMessages((old) => [
         ...old,
         { role: 'user', text: message },
-        { role: 'assistant', text: data.reply, recommendations: data.recommendations },
+        { role: 'assistant', text: data.reply, ...data },
       ])
       setText('')
     },
@@ -69,7 +158,12 @@ function Chat({ history }: { history: History }) {
       >
         New chat
       </button>
-      {messages.length === 0 && <p className="my-4">Try “laptop under 60000 with 16 GB RAM”.</p>}
+      {messages.length === 0 && (
+        <p className="my-4">
+          Try “laptop under 60000 with 16 GB RAM”, then “compare the first two” or “what do reviews
+          say about the first?”.
+        </p>
+      )}
       <ul aria-live="polite" className="my-4 space-y-4">
         {messages.map((m, i) => (
           <Bubble key={i} message={m} />
@@ -87,7 +181,7 @@ function Chat({ history }: { history: History }) {
         <input
           className="flex-1"
           aria-label="Message"
-          placeholder="What do you need?"
+          placeholder="Search, compare or ask about reviews"
           maxLength={500}
           value={text}
           onChange={(e) => setText(e.target.value)}

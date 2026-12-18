@@ -1,82 +1,85 @@
 import json
+from dataclasses import dataclass, field
 
-from app.ai import prompts, recommender
-from app.ai.llm_client import LLMError, LLMProvider
-from app.repositories.catalog import build_filter, to_record
-from app.schemas.assistant import Explanation, Intent
-from app.schemas.catalog import ProductQuery
+from app.ai import prompts, tools
+from app.ai.llm_client import LLMProvider
+from app.schemas.assistant import (
+    CompareCall,
+    DetailsCall,
+    Plan,
+    ReviewsCall,
+    SearchCall,
+    SimilarCall,
+)
+from app.services import discovery
+
+MAX_CALLS = 3  # one planning step, so the model can never loop
 
 
-def phrase(name: str, value: object) -> str:
-    if isinstance(value, bool):
-        value = "yes" if value else "no"
-    return f"{name.replace('_', ' ')}: {value}"
+@dataclass
+class Outcome:
+    texts: list[str] = field(default_factory=list)
+    intent: dict | None = None
+    recommendations: list = field(default_factory=list)
+    comparison: dict | None = None
+    reviews: dict | None = None
+
+    def shown(self) -> list[dict]:
+        cards = [r["product"] for r in self.recommendations]
+        cards += self.comparison["products"] if self.comparison else []
+        cards += [self.reviews["product"]] if self.reviews else []
+        return [{"id": p["id"], "name": p["name"]} for p in cards]
 
 
-async def answer(db, llm: LLMProvider, message: str, history: list[str], previous: dict) -> tuple:
-    """Returns (intent, reply text, recommendations). Raises LLMError if extraction fails."""
-    content = json.dumps({"previous": previous, "earlier": history[-6:], "new": message})
-    intent = await llm.generate(prompts.EXTRACT, content, Intent)
-    if not intent.category:
-        return (
-            intent,
-            (
-                "Which are you looking for: laptops, smartphones, headphones, "
-                "smartwatches or accessories?"
-            ),
-            [],
+async def answer(db, llm: LLMProvider, message: str, history: list[str], state: dict) -> Outcome:
+    """Raises LLMError if the plan cannot be obtained."""
+    content = json.dumps(
+        {
+            "previous": state.get("intent", {}),
+            "earlier": history[-6:],
+            "shown": state.get("shown", []),
+            "new": message,
+        }
+    )
+    plan = await llm.generate(prompts.PLAN, content, Plan)
+    out = Outcome()
+    for call in plan.calls[:MAX_CALLS]:
+        if isinstance(call, SearchCall):
+            text, found = await tools.search(db, llm, call.intent, message)
+            out.texts.append(text)
+            out.recommendations += found
+            out.intent = call.intent.model_dump()
+        elif isinstance(call, DetailsCall):
+            product = await tools.resolve(db, call.product)
+            if product:
+                out.recommendations.append(tools.details(product))
+            else:
+                out.texts.append(f"I couldn't find a product called “{call.product[:40]}”.")
+        elif isinstance(call, SimilarCall):
+            product = await tools.resolve(db, call.product)
+            if product:
+                found, how = await discovery.similar(db, product, 3)
+                out.recommendations += [tools.card(p, [how], []) for p in found]
+                out.texts.append(f"Products similar to {product['name']}.")
+            else:
+                out.texts.append(f"I couldn't find a product called “{call.product[:40]}”.")
+        elif isinstance(call, CompareCall):
+            found = [await tools.resolve(db, ref) for ref in call.products]
+            unique = {p["_id"]: p for p in found if p}
+            if len(unique) < len(set(call.products)) or len(unique) < 2:
+                out.texts.append("I couldn't find all of those products, so I can't compare them.")
+            else:
+                out.comparison = await tools.compare(llm, list(unique.values()), message)
+                out.texts.append(f"Comparing {len(unique)} products.")
+        elif isinstance(call, ReviewsCall):
+            product = await tools.resolve(db, call.product)
+            if product:
+                out.reviews = await tools.review_summary(db, llm, product)
+                out.texts.append(f"Reviews for {product['name']}.")
+            else:
+                out.texts.append(f"I couldn't find a product called “{call.product[:40]}”.")
+    if not out.texts:
+        out.texts.append(
+            "I can search products, compare them or summarise reviews. What do you need?"
         )
-    low, high = intent.min_price, intent.max_price
-    if low is not None and high is not None and low > high:
-        low, high = high, low
-    query = ProductQuery(category=intent.category)
-    found = build_filter(query)
-    price = {}
-    if low is not None:
-        price["$gte"] = round(low * 100)
-    if high is not None:
-        price["$lte"] = round(high * 100)
-    if price:
-        found["price_minor"] = price
-    products = await db.products.find(found).limit(200).to_list()
-    matches, unverified = recommender.rank(products, intent)
-    shortlist = matches[:4]
-
-    notes = []
-    if intent.unsupported:
-        notes.append(f"I can't check this from our data: {', '.join(intent.unsupported)[:200]}.")
-    if unverified:
-        names = ", ".join(p["name"] for p in unverified[:3])
-        notes.append(f"Not confirmed because a specification is missing: {names}.")
-    if not shortlist:
-        text = "No product matches all of that. Try a higher budget or fewer requirements."
-        return intent, " ".join([text, *notes]), []
-
-    facts = [{"id": p["_id"], "specifications": p["specifications"]} for p in shortlist]
-    try:
-        explained = await llm.generate(
-            prompts.EXPLAIN, json.dumps({"shopper": message, "products": facts}), Explanation
-        )
-        picks = {p.product_id: p.highlights for p in explained.picks}
-    except LLMError:
-        picks = {}  # the matches are still valid without the model's choice of highlights
-
-    cheapest = min(p["price_minor"] for p in shortlist)
-    results = []
-    for p in shortlist:
-        specs = p["specifications"]
-        # Only ids in the shortlist are looked up, and only stored values are shown.
-        names = dict.fromkeys([r.spec for r in intent.requirements] + picks.get(p["_id"], []))
-        reasons = [phrase(n, specs[n]) for n in names if specs.get(n) is not None]
-        if high is not None:
-            reasons.insert(0, "Within your budget")
-        tradeoffs = [
-            f"{n.replace('_', ' ')} is not specified" for n, v in specs.items() if v is None
-        ]
-        if p["stock_quantity"] == 0:
-            tradeoffs.append("Currently out of stock")
-        if p["price_minor"] > cheapest:
-            tradeoffs.append("Costs more than another match")
-        results.append({"product": to_record(p), "reasons": reasons, "tradeoffs": tradeoffs})
-    count = f"Here {'is 1 match' if len(results) == 1 else f'are {len(results)} matches'}."
-    return intent, " ".join([count, *notes]), results
+    return out

@@ -1,8 +1,71 @@
 @import 'tailwindcss';
 
 body {
-  @apply bg-slate-100 text-slate-900 antialiased;
+  @apply bg-gradient-to-b from-indigo-50 via-slate-50 to-white text-slate-900 antialiased;
+  min-height: 100vh;
 }
-input:not([type='checkbox']) {
-  @apply rounded-md border border-slate-300 bg-white px-3 py-2;
+input:not([type='checkbox']),
+select {
+  @apply rounded-xl border border-slate-300 bg-white px-3 py-2;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: rise 0.4s ease-out both;
+}
+:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise {
+    animation: none;
+  }
+  * {
+    transition: none !important;
+  }
+}
+@keyframes drift {
+  to {
+    transform: translate(40px, 30px) scale(1.15);
+  }
+}
+@keyframes bob {
+  50% {
+    transform: translateY(-14px) rotate(4deg);
+  }
+}
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateX(24px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.blob {
+  animation: drift 10s ease-in-out infinite alternate;
+}
+.float {
+  animation: bob 6s ease-in-out infinite;
+}
+.pop {
+  animation: pop 0.25s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .blob,
+  .float,
+  .pop {
+    animation: none;
+  }
 }

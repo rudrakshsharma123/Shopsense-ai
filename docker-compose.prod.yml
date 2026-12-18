@@ -1,0 +1,24 @@
+# Full stack. Set GEMINI_API_KEY in the shell or an env file. NOT verified in this build.
+services:
+  mongo:
+    image: mongo:8
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes: ["mongo-data:/data/db"]
+    healthcheck:
+      test: mongosh --quiet --eval "try { rs.status().ok } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}).ok }"
+      interval: 5s
+      retries: 10
+  backend:
+    build: ./backend
+    depends_on: { mongo: { condition: service_healthy } }
+    environment:
+      MONGODB_URI: mongodb://mongo:27017/?replicaSet=rs0
+      MONGODB_DB_NAME: shopsense
+      APP_ENV: development   # set to production behind HTTPS, with CORS_ORIGINS=https://your-domain
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  frontend:
+    build: ./frontend
+    ports: ["8080:80"]
+    depends_on: [backend]
+volumes:
+  mongo-data:

@@ -1,8 +1,10 @@
+import re
 from datetime import UTC, datetime
-from typing import Literal
+from math import ceil
+from typing import Annotated, Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.v1.catalog import Db
@@ -81,3 +83,39 @@ async def all_orders(db: Db, page: Page = 1) -> list[dict]:
 @router.patch("/orders/{order_id}")
 async def update_order(order_id: str, body: Status, request: Request, db: Db) -> dict:
     return await orders.set_status(request.app.state.mongo, db, order_id, body.status)
+
+
+@router.get("/products")
+async def list_products(
+    db: Db, page: Page = 1, q: Annotated[str | None, Query(max_length=80)] = None
+):
+    """Includes inactive products, which the public catalogue hides."""
+    where = {"name": {"$regex": re.escape(q), "$options": "i"}} if q else {}
+    total = await db.products.count_documents(where)
+    found = db.products.find(where).sort("name", 1).skip((page - 1) * 20).limit(20)
+    return {
+        "items": [{**d, "id": d["_id"]} async for d in found],
+        "total": total,
+        "pages": max(1, ceil(total / 20)),
+    }
+
+
+@router.get("/stats")
+async def stats(db: Db) -> dict:
+    cursor = await db.orders.aggregate(
+        [{"$group": {"_id": "$status", "orders": {"$sum": 1}, "revenue": {"$sum": "$total_minor"}}}]
+    )
+    by_status = {g["_id"]: g for g in await cursor.to_list()}
+    return {
+        "revenue_minor": sum(g["revenue"] for s, g in by_status.items() if s != "cancelled"),
+        "orders": sum(g["orders"] for g in by_status.values()),
+        "orders_by_status": {s: g["orders"] for s, g in by_status.items()},
+        "products_active": await db.products.count_documents({"active": True}),
+        "products_inactive": await db.products.count_documents({"active": False}),
+        "low_stock": await db.products.count_documents(
+            {"active": True, "stock_quantity": {"$gt": 0, "$lt": 10}}
+        ),
+        "out_of_stock": await db.products.count_documents({"active": True, "stock_quantity": 0}),
+        "customers": await db.users.count_documents({"role": "customer"}),
+        "ai_conversations": await db.conversations.count_documents({}),
+    }

@@ -58,3 +58,12 @@ def test_detail(api: TestClient) -> None:
     body = api.get("/api/v1/products/demo-lumo-air-13").json()
     assert body["specifications"]["weight_kg"] is None and body["is_demo"]
     assert api.get("/api/v1/products/nope").status_code == 404
+
+
+def test_reviews_endpoint(api: TestClient) -> None:
+    body = api.get("/api/v1/products/demo-sonara-hush/reviews").json()
+    assert body["count"] == 4 and 3.7 <= body["average"] <= 3.8
+    assert all(r["is_demo"] for r in body["items"])
+    empty = api.get("/api/v1/products/demo-lumo-air-13/reviews").json()
+    assert empty["count"] == 0 and empty["average"] is None
+    assert api.get("/api/v1/products/nope/reviews").status_code == 404
